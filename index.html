@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>karty-Real</title>
+<style>
+:root{--bg:#f4f5f8;--card:#fff;--text:#14172b;--muted:#565c73;--line:#d9dce6;--accent:#24348f;--on:#fff;--gold:#f3e6bd}
+@media(prefers-color-scheme:dark){:root{--bg:#10121c;--card:#191c2b;--text:#eef0f8;--muted:#a9aec4;--line:#30354b;--accent:#a9b6ff;--on:#10121c;--gold:#4a3f1b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:14px}
+h1{margin:6px 0}h2{margin:26px 0 10px}
+.muted,small{color:var(--muted)}
+.box,.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));align-items:start}
+.fields{display:grid;gap:8px;grid-template-columns:1fr 1fr}
+label{font-size:13px;color:var(--muted);display:block}
+input,select,button,.btn{width:100%;min-height:44px;font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:8px}
+button,.btn{background:var(--accent);color:var(--on);border:0;font-weight:600;cursor:pointer;text-align:center;text-decoration:none;display:block;margin-top:8px}
+.card img{width:100%;height:260px;object-fit:contain;cursor:zoom-in;background:var(--bg);border-radius:8px}
+.tag{display:inline-block;background:var(--gold);border-radius:20px;padding:2px 9px;font-size:13px;margin:0 4px 4px 0}
+.price{font-size:22px;font-weight:700}
+.result{font-weight:700;margin-top:8px}
+details{margin-top:8px}summary{min-height:32px;cursor:pointer}
+dialog{border:0;padding:0;background:transparent;max-width:96vw}
+dialog img{max-width:96vw;max-height:90vh;display:block}
+dialog::backdrop{background:rgba(0,0,0,.85)}
+</style>
+</head>
+<body>
+<main>
+<h1>karty-Real</h1>
+<p class="muted" id="status">Wczytuję…</p>
+<p class="muted" id="rates">Pobieram kursy NBP…</p>
+
+<div class="box fields">
+  <label>Piłkarz / klub<select id="fPlayer"><option value="">Wszyscy</option></select></label>
+  <label>Typ karty<select id="fType"><option value="">Wszystkie</option></select></label>
+  <label>Maks. cena z dostawą (zł)<input id="fMax" type="number" min="0" inputmode="decimal"></label>
+</div>
+
+<h2>Oferty</h2>
+<div class="grid" id="offers"></div>
+
+<h2>Moje karty (dodane ręcznie)</h2>
+<a class="btn" target="_blank" rel="noopener" href="https://www.vinted.pl/catalog?search_text=real%20madrid%20karta">Szukaj na Vinted</a>
+<form class="box" id="add" style="margin:12px 0">
+  <div class="fields">
+    <label>Nazwa karty<input name="title" required></label>
+    <label>Piłkarz<input name="player"></label>
+    <label>Link<input name="url" type="url" required></label>
+    <label>Cena<input name="price" type="number" step="0.01" min="0" required inputmode="decimal"></label>
+    <label>Waluta<select name="currency"><option>PLN</option><option>EUR</option><option>GBP</option><option>USD</option></select></label>
+    <label>Dostawa<input name="shipping" type="number" step="0.01" min="0" inputmode="decimal"></label>
+  </div>
+  <label>Zdjęcie<input name="photo" type="file" accept="image/*"></label>
+  <button>Dodaj kartę</button>
+</form>
+<div class="grid" id="mine"></div>
+
+<h2>Kopia danych</h2>
+<div class="box">
+  <p class="muted">Twoje ceny i karty są tylko w tej przeglądarce. Zapisuj kopię co jakiś czas.</p>
+  <button id="export">Eksportuj kopię</button>
+  <label style="margin-top:10px">Wczytaj kopię (zastąpi obecne dane)<input id="import" type="file" accept=".json,application/json"></label>
+</div>
+</main>
+<dialog id="zoom"><img alt="Powiększone zdjęcie karty"></dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const KEY = 'karty-real-v1';
+let store = {mine: [], costs: {}, seen: []};
+try { Object.assign(store, JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) {}
+const save = () => {
+  try { localStorage.setItem(KEY, JSON.stringify(store)); }
+  catch (e) { alert('Brak miejsca w przeglądarce. Zrób eksport i usuń część kart.'); }
+};
+const rates = {PLN: 1};
+let offers = [], isSample = false;
+
+function pic(text) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420"><rect width="300" height="420" fill="#24348f"/><rect x="15" y="15" width="270" height="390" fill="none" stroke="#f3e6bd" stroke-width="4"/><text x="150" y="200" fill="#fff" font-size="26" text-anchor="middle">PRZYKŁAD</text><text x="150" y="240" fill="#fff" font-size="20" text-anchor="middle">${text}</text></svg>`;
+  return 'data:image/svg+xml,' + encodeURIComponent(svg);
+}
+const sample = (id, player, title, price, currency, shipping, tags) => ({
+  id, player, title, price, currency, shipping, tags, image: pic(player),
+  url: 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(title)
+});
+const SAMPLES = [
+  sample('s1', 'Bellingham', 'PRZYKŁAD Bellingham autograf /25', 120, 'EUR', 5, ['autograf', 'numerowana']),
+  sample('s2', 'Endrick', 'PRZYKŁAD Endrick rookie', 15, 'USD', 6, ['rookie']),
+  sample('s3', 'Vinícius Júnior', 'PRZYKŁAD Vinícius patch PSA 10', 90, 'GBP', null, ['patch', 'grading']),
+  sample('s4', 'Real Madryt', 'PRZYKŁAD Real Madrid karta drużynowa', 12, 'PLN', 10, [])
+];
+
+const toPLN = (v, c) => rates[c] ? v * rates[c] : null;
+const zl = v => v.toLocaleString('pl-PL', {style: 'currency', currency: 'PLN'});
+const money = (v, c) => v.toLocaleString('pl-PL', {style: 'currency', currency: c});
+
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+}
+
+// wynik = sprzedaż - prowizje - opłaty - zakup - dostawa - cło i podatki (w zł)
+function calc(o, c) {
+  if (c.sale === undefined || c.sale === '') return {text: 'Wpisz cenę sprzedaży, aby policzyć wynik.'};
+  const buy = c.buy ?? o.price, ship = c.ship ?? o.shipping;
+  if (buy === '' || ship === null || ship === undefined || ship === '')
+    return {text: 'Uzupełnij cenę zakupu i dostawę (0, jeśli darmowa).'};
+  const sale = toPLN(+c.sale, c.saleCur || 'PLN');
+  const b = toPLN(+buy, o.currency), s = toPLN(+ship, o.currency);
+  if (sale === null || b === null || s === null) return {text: 'Brak kursu waluty, nie liczę.'};
+  const result = sale - sale * (+c.pct || 0) / 100 - (+c.fee || 0) - b - s - (+c.tax || 0);
+  return {value: result, text: (result >= 0 ? 'Zysk: ' : 'Strata: ') + zl(Math.abs(result)) +
+    (c.pct === undefined || c.pct === '' ? ' (bez prowizji, uzupełnij ją)' : '') +
+    (c.tax === undefined || c.tax === '' ? ' (bez cła i podatków)' : '')};
+}
+
+function card(o, mine) {
+  const c = store.costs[o.id] || (store.costs[o.id] = {});
+  const box = el('article', {className: 'card'});
+  if (o.image) box.append(el('img', {src: o.image, alt: o.title, loading: 'lazy', onclick: () => {
+    $('#zoom img').src = o.image; $('#zoom').showModal();
+  }}));
+  if (o.isNew) box.append(el('span', {className: 'tag'}, 'NOWA'));
+  (o.tags || []).forEach(t => box.append(el('span', {className: 'tag'}, t)));
+  const total = o.shipping === null ? null : toPLN(o.price + o.shipping, o.currency);
+  box.append(
+    el('h3', {textContent: o.title}),
+    el('div', {className: 'price'}, money(o.price, o.currency)),
+    el('div', {className: 'muted'}, 'Dostawa: ' + (o.shipping === null ? 'nieznana' : money(o.shipping, o.currency)) +
+      (total === null ? '' : ' · razem ok. ' + zl(total))),
+    el('a', {className: 'btn', href: o.url, target: '_blank', rel: 'noopener'}, o.id.startsWith('s') ? 'Wyszukaj na eBay' : 'Zobacz ofertę'),
+    el('button', {type: 'button', onclick: () => {
+      if (navigator.clipboard) navigator.clipboard.writeText(o.title).catch(() => prompt('Skopiuj nazwę:', o.title));
+      else prompt('Skopiuj nazwę:', o.title);
+      window.open('https://130point.com/sales/', '_blank', 'noopener');
+    }}, 'Kopiuj nazwę i otwórz 130point')
+  );
+  const out = el('div', {className: 'result'});
+  const update = () => out.textContent = calc(o, c).text;
+  const field = (name, text, value) => el('label', {}, text, el('input', {
+    type: 'number', step: '0.01', min: '0', inputMode: 'decimal', value: c[name] ?? value ?? '',
+    oninput: e => { c[name] = e.target.value; save(); update(); }
+  }));
+  const cur = el('select', {onchange: e => { c.saleCur = e.target.value; save(); update(); }},
+    ...['PLN', 'EUR', 'GBP', 'USD'].map(x => el('option', {}, x)));
+  cur.value = c.saleCur || 'PLN';
+  box.append(
+    el('div', {className: 'fields'}, field('sale', 'Moja cena sprzedaży'), el('label', {}, 'Waluta sprzedaży', cur)),
+    el('details', {}, el('summary', {}, 'Koszty (możesz zmienić)'), el('div', {className: 'fields'},
+      field('buy', 'Zakup (' + o.currency + ')', o.price),
+      field('ship', 'Dostawa (' + o.currency + ')', o.shipping),
+      field('pct', 'Prowizja (%)'), field('fee', 'Opłaty stałe (zł)'), field('tax', 'Cło i podatki (zł)'))),
+    out);
+  update();
+  if (mine) box.append(el('button', {type: 'button', onclick: () => {
+    if (!confirm('Usunąć tę kartę?')) return;
+    store.mine = store.mine.filter(x => x.id !== o.id); delete store.costs[o.id]; save(); render();
+  }}, 'Usuń kartę'));
+  return box;
+}
+
+function fillFilter(id, values) {
+  const s = $(id), old = s.value;
+  while (s.options.length > 1) s.remove(1);
+  [...new Set(values.filter(Boolean))].sort().forEach(v => s.append(el('option', {}, v)));
+  s.value = old;
+}
+
+function render() {
+  const all = offers.concat(store.mine);
+  fillFilter('#fPlayer', all.map(o => o.player));
+  fillFilter('#fType', all.flatMap(o => o.tags || []));
+  const p = $('#fPlayer').value, t = $('#fType').value, max = $('#fMax').value;
+  const ok = o => {
+    if (p && o.player !== p) return false;
+    if (t && !(o.tags || []).includes(t)) return false;
+    if (max) {
+      const total = toPLN(o.price + (o.shipping || 0), o.currency);
+      if (total === null || total > +max) return false;
+    }
+    return true;
+  };
+  const show = (sel, list, mine, empty) => {
+    const items = list.filter(ok).map(o => card(o, mine));
+    $(sel).replaceChildren(...(items.length ? items : [el('p', {className: 'muted'}, empty)]));
+  };
+  show('#offers', offers, false, 'Brak ofert dla tych filtrów.');
+  show('#mine', store.mine, true, 'Nie ma tu kart.');
+}
+
+async function loadOffers() {
+  let data = null;
+  try {
+    const r = await fetch('data/oferty.json', {cache: 'no-store'});
+    if (r.ok) data = await r.json();
+  } catch (e) {}
+  isSample = !data;
+  const list = data ? data.offers : SAMPLES;
+  offers = [...new Map(list.map(o => [o.id, o])).values()];
+  if (data) {
+    const known = new Set(store.seen);
+    offers.forEach(o => o.isNew = known.size > 0 && !known.has(o.id));
+    store.seen = [...new Set(store.seen.concat(offers.map(o => o.id)))].slice(-3000);
+    save();
+    const hours = (Date.now() - new Date(data.updated)) / 36e5;
+    $('#status').textContent = 'Aktualizacja: ' + new Date(data.updated).toLocaleString('pl-PL') +
+      (hours > 6 ? ' · UWAGA: dane starsze niż 6 godzin' : '') + ' · Źródło: eBay';
+  } else {
+    $('#status').textContent = 'TRYB PRZYKŁADOWY: to nie są prawdziwe oferty ani ceny.';
+  }
+}
+
+async function loadRates() {
+  try {
+    const r = await fetch('https://api.nbp.pl/api/exchangerates/tables/A/?format=json');
+    const [table] = await r.json();
+    table.rates.forEach(x => rates[x.code] = x.mid);
+    $('#rates').textContent = 'Średnie kursy NBP z ' + table.effectiveDate + ' (bank lub PayPal mogą liczyć inaczej).';
+  } catch (e) {
+    $('#rates').textContent = 'Nie udało się pobrać kursów NBP. Waluty obce nie zostaną przeliczone.';
+  }
+}
+
+function shrink(file) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 900 / Math.max(img.width, img.height));
+      const cv = el('canvas', {width: img.width * k, height: img.height * k});
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      res(cv.toDataURL('image/jpeg', 0.75));
+    };
+    img.onerror = rej;
+    img.src = url;
+  });
+}
+
+$('#add').onsubmit = async e => {
+  e.preventDefault();
+  const form = e.target, f = new FormData(form);
+  if (!/^https?:\/\//i.test(f.get('url'))) return alert('Link musi zaczynać się od https://');
+  let image = '';
+  const file = f.get('photo');
+  if (file && file.size) {
+    try { image = await shrink(file); } catch (err) { return alert('Nie umiem odczytać tego zdjęcia.'); }
+  }
+  store.mine.unshift({id: 'm' + Date.now(), title: f.get('title'), player: f.get('player').trim(), url: f.get('url'),
+    price: +f.get('price'), currency: f.get('currency'), shipping: f.get('shipping') === '' ? null : +f.get('shipping'),
+    image, tags: []});
+  save(); form.reset(); render();
+};
+$('#export').onclick = () => {
+  const a = el('a', {href: URL.createObjectURL(new Blob([JSON.stringify(store)], {type: 'application/json'})),
+    download: 'karty-real-kopia.json'});
+  a.click();
+};
+$('#import').onchange = async e => {
+  try {
+    const d = JSON.parse(await e.target.files[0].text());
+    if (!Array.isArray(d.mine) || !d.costs || !Array.isArray(d.seen)) throw 0;
+    const safe = d.mine.every(o => /^https?:\/\//i.test(o.url) && (!o.image || o.image.startsWith('data:image/')));
+    if (!safe) throw 0;
+    store = d; save(); render(); alert('Wczytano kopię.');
+  } catch (err) { alert('To nie jest poprawny plik kopii.'); }
+};
+['#fPlayer', '#fType', '#fMax'].forEach(s => $(s).oninput = render);
+$('#zoom').onclick = () => $('#zoom').close();
+
+Promise.all([loadOffers(), loadRates()]).then(render);
+</script>
+</body>
+</html>
