@@ -26,14 +26,32 @@ details{margin-top:8px}summary{min-height:32px;cursor:pointer}
 dialog{border:0;padding:0;background:transparent;max-width:96vw}
 dialog img{max-width:96vw;max-height:90vh;display:block}
 dialog::backdrop{background:rgba(0,0,0,.85)}
+header{background:linear-gradient(135deg,#1b2670,#3347b8);color:#fff;border-radius:16px;padding:18px;border-bottom:4px solid #d9b44a;margin-bottom:12px}
+header h1{margin:0;font-size:30px}header p{margin:4px 0 0;opacity:.9}
+h2{border-left:5px solid #d9b44a;padding-left:10px}
+.card{box-shadow:0 3px 12px rgba(0,0,0,.09)}
+.chips{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.chips .btn{margin:0;display:flex;align-items:center;justify-content:center}
 </style>
 </head>
 <body>
 <main>
-<h1>karty-Real</h1>
+<header><h1>⚽ karty-Real</h1><p>Karty piłkarskie Realu Madryt</p></header>
 <p class="muted" id="status">Wczytuję…</p>
 <p class="muted" id="rates">Pobieram kursy NBP…</p>
 
+<h2>Najlepsze oferty: szukaj na eBay</h2>
+<p class="muted">Otwiera eBay z najnowszymi ofertami na górze. To wyszukiwania, nie ocena ofert.</p>
+<div class="box fields">
+  <label>Piłkarz<select id="sPlayer"></select></label>
+  <label>Rynek<select id="sMarket"><option value="pl">eBay Polska</option><option value="de">eBay Niemcy</option><option value="co.uk">eBay Wielka Brytania</option><option value="com">eBay USA</option></select></label>
+</div>
+<div class="chips" id="quick" style="margin-top:8px"></div>
+
+<h2>Moje najlepsze okazje</h2>
+<div class="box" id="best"></div>
+
+<h2>Filtry</h2>
 <div class="box fields">
   <label>Piłkarz / klub<select id="fPlayer"><option value="">Wszyscy</option></select></label>
   <label>Typ karty<select id="fType"><option value="">Wszystkie</option></select></label>
@@ -46,10 +64,10 @@ dialog::backdrop{background:rgba(0,0,0,.85)}
 <h2>Moje karty (dodane ręcznie)</h2>
 <a class="btn" target="_blank" rel="noopener" href="https://www.vinted.pl/catalog?search_text=real%20madrid%20karta">Szukaj na Vinted</a>
 <form class="box" id="add" style="margin:12px 0">
+  <label>Wklej link z Vinted (nazwa uzupełni się sama)<input name="url" inputmode="url" required></label>
   <div class="fields">
     <label>Nazwa karty<input name="title" required></label>
     <label>Piłkarz<input name="player"></label>
-    <label>Link<input name="url" type="url" required></label>
     <label>Cena<input name="price" type="number" step="0.01" min="0" required inputmode="decimal"></label>
     <label>Waluta<select name="currency"><option>PLN</option><option>EUR</option><option>GBP</option><option>USD</option></select></label>
     <label>Dostawa<input name="shipping" type="number" step="0.01" min="0" inputmode="decimal"></label>
@@ -142,7 +160,7 @@ function card(o, mine) {
     }}, 'Kopiuj nazwę i otwórz 130point')
   );
   const out = el('div', {className: 'result'});
-  const update = () => out.textContent = calc(o, c).text;
+  const update = () => { out.textContent = calc(o, c).text; best(); };
   const field = (name, text, value) => el('label', {}, text, el('input', {
     type: 'number', step: '0.01', min: '0', inputMode: 'decimal', value: c[name] ?? value ?? '',
     oninput: e => { c[name] = e.target.value; save(); update(); }
@@ -163,6 +181,23 @@ function card(o, mine) {
     store.mine = store.mine.filter(x => x.id !== o.id); delete store.costs[o.id]; save(); render();
   }}, 'Usuń kartę'));
   return box;
+}
+
+const PLAYERS = ['Real Madrid', 'Mbappe', 'Bellingham', 'Vinicius Jr', 'Endrick', 'Arda Guler', 'Rodrygo', 'Valverde', 'Courtois', 'Modric', 'Ronaldo Real Madrid', 'Zidane'];
+const KINDS = [['Wszystkie', ''], ['✍️ Autografy', 'auto'], ['🔢 Numerowane /25', '/25'], ['⭐ Rookie', 'rookie'], ['🧵 Patche', 'patch'], ['🏅 PSA 10', 'PSA 10']];
+function quick() {
+  const p = $('#sPlayer').value, host = 'https://www.ebay.' + $('#sMarket').value;
+  $('#quick').replaceChildren(...KINDS.map(([name, q]) => el('a', {className: 'btn', target: '_blank', rel: 'noopener',
+    href: host + '/sch/i.html?_sop=10&_nkw=' + encodeURIComponent(((p.includes('Real Madrid') ? p : p + ' Real Madrid') + ' card ' + q).trim())}, name)));
+}
+// ranking tylko z Twoich kart i Twoich cen sprzedaży (przykłady pomijamy)
+function best() {
+  const list = (isSample ? [] : offers).concat(store.mine)
+    .map(o => ({o, r: calc(o, store.costs[o.id] || {})}))
+    .filter(x => x.r.value > 0).sort((a, b) => b.r.value - a.r.value).slice(0, 3);
+  $('#best').replaceChildren(...(list.length ? list.map((x, i) => el('p', {}, (i + 1) + '. ',
+    el('a', {href: x.o.url, target: '_blank', rel: 'noopener'}, x.o.title), ' · ' + x.r.text))
+    : [el('p', {className: 'muted'}, 'Dodaj kartę niżej i wpisz cenę sprzedaży. Tu pojawią się 3 z największym zyskiem.')]));
 }
 
 function fillFilter(id, values) {
@@ -192,6 +227,7 @@ function render() {
   };
   show('#offers', offers, false, 'Brak ofert dla tych filtrów.');
   show('#mine', store.mine, true, 'Nie ma tu kart.');
+  best();
 }
 
 async function loadOffers() {
@@ -242,6 +278,28 @@ function shrink(file) {
   });
 }
 
+// nazwa z samego adresu, np. /items/123-karta-jude-bellingham (nic nie pobieramy z Vinted)
+function nameFromLink(link) {
+  try {
+    const u = new URL(link);
+    if (!/(^|\.)vinted\./.test(u.hostname)) return '';
+    const m = u.pathname.match(/\/items\/\d+-([^/]+)/);
+    if (!m) return '';
+    const t = decodeURIComponent(m[1]).replace(/-+/g, ' ').trim();
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  } catch (e) { return ''; }
+}
+$('#add').elements.url.oninput = e => {
+  const found = e.target.value.match(/https?:\/\/\S+/);
+  if (!found) return;
+  e.target.value = found[0];
+  const f = e.target.form.elements, name = nameFromLink(found[0]);
+  if (!name) return;
+  f.title.value = name;
+  const player = PLAYERS.slice(1).find(p => name.toLowerCase().includes(p.split(' ')[0].toLowerCase()));
+  f.player.value = player || '';
+};
+
 $('#add').onsubmit = async e => {
   e.preventDefault();
   const form = e.target, f = new FormData(form);
@@ -272,6 +330,11 @@ $('#import').onchange = async e => {
 };
 ['#fPlayer', '#fType', '#fMax'].forEach(s => $(s).oninput = render);
 $('#zoom').onclick = () => $('#zoom').close();
+
+PLAYERS.forEach(x => $('#sPlayer').append(el('option', {}, x)));
+$('#sPlayer').value = PLAYERS[0];
+$('#sPlayer').onchange = $('#sMarket').onchange = quick;
+quick();
 
 Promise.all([loadOffers(), loadRates()]).then(render);
 </script>
